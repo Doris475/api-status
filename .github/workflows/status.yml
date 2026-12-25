@@ -1,0 +1,52 @@
+name: model-status
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: model-status
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 巡检
+        env:
+          SITES: ${{ secrets.SITES }}
+          FILTER: ${{ vars.FILTER }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node probe.mjs
+
+      - name: 提交到 data 分支
+        run: |
+          set -e
+          git config user.name "status-bot"
+          git config user.email "status-bot@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin data > /dev/null 2>&1; then
+            git fetch origin data
+            git checkout -B data origin/data
+            git rm -rf . > /dev/null 2>&1 || true
+          else
+            git checkout --orphan data
+            git rm -rf . > /dev/null 2>&1 || true
+          fi
+          cp "$GITHUB_WORKSPACE/status.json" ./status.json
+          git add -A
+          git commit -m "update" --allow-empty
+          git commit --amend -m "update $(date -u +%FT%TZ)" > /dev/null
+          git push -f origin data
